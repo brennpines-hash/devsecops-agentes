@@ -1,0 +1,51 @@
+name: devsecops-agentes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt semgrep
+
+      # Pruebas del propio sistema de agentes
+      - name: Pruebas (Pytest + cobertura)
+        run: pytest tests --cov=agents --cov=orquestador --cov-report=term --cov-fail-under=70
+
+      # Análisis estático del código del sistema (SAST)
+      - name: SAST con Semgrep
+        run: semgrep --config p/python --error --quiet agents orquestador.py main.py
+
+      # Ejecuta el flujo completo de agentes: genera código, prueba, analiza y "despliega"
+      - name: Ejecutar sistema multiagente (modo simulado)
+        run: python main.py
+        env:
+          MOCK_LLM: "1"
+          USE_SEMGREP: "1"
+
+      - name: Guardar métricas
+        uses: actions/upload-artifact@v4
+        with:
+          name: metricas-agentes
+          path: workspace/metrics.json
+
+      # Contenedor
+      - name: Construir imagen Docker
+        run: docker build -t devsecops-agentes:${{ github.sha }} .
+
+      - name: Escanear imagen con Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: devsecops-agentes:${{ github.sha }}
+          severity: CRITICAL
+          exit-code: "1"
